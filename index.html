@@ -30,6 +30,7 @@
 .leaflet-tooltip.lbl-16a34a{border-color:#16a34a}
 .leaflet-tooltip.lbl-dc2626{border-color:#dc2626}
 .leaflet-tooltip.lbl-d97706{border-color:#d97706}
+.tower{font-size:11px;margin:2px 0}
 .site-name{font-size:14px;font-weight:800;text-transform:uppercase}
 :root{--bg:#f1f5f9;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--accent:#0284c7;--accent2:#0f172a;--red:#b91c1c;--green:#16a34a;--amber:#d97706;--radius:14px;--shadow:0 2px 10px rgba(15,23,42,.08)}
 body.dark{--bg:#0b1120;--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--border:#334155;--shadow:0 2px 12px rgba(0,0,0,.4)}
@@ -455,24 +456,110 @@ function downloadPdf(a){
   });
   savePdf(title,["ITEM","CÓDIGO","NOMBRE","FECHA","COORDENADAS","DIRECCIÓN","DISTRITO","PROVINCIA","DEPARTAMENTO","TIPO DE TORRE","ALTURA TORRE"],rows,[26,62,96,50,68,150,70,82,72,72,38]);
 }
-function savePdf(title,head,rows,widths,file){
-  var PW=842,PH=595,M=20,ctx=document.createElement("canvas").getContext("2d");
-  var k=(PW-2*M)/widths.reduce(function(x,y){return x+y;},0),W=widths.map(function(w){return w*k;});
-  function clean(t){return String(t==null?"":t).replace(/[“”]/g,'"').replace(/[‘’´]/g,"'").replace(/[–—]/g,"-").replace(/\s+/g," ").replace(/[^\x20-\x7e\xa0-\xff]/g,"?").trim();}
-  function width(t,size,bold){ctx.font=(bold?"bold ":"")+"100px Helvetica, Arial, sans-serif";return ctx.measureText(t).width*size/100*1.02;}
-  function wrap(t,max,size,bold){
-    var out=[],line="";
-    clean(t).split(" ").forEach(function(w){
-      var next=line?line+" "+w:w;
-      if(width(next,size,bold)<=max){line=next;return;}
-      if(line)out.push(line);
-      line="";
-      for(var i=0;i<w.length;i++){if(line&&width(line+w[i],size,bold)>max){out.push(line);line="";}line+=w[i];}
+var pdfCtx=null;
+function pdfClean(t){return String(t==null?"":t).replace(/[“”]/g,'"').replace(/[‘’´]/g,"'").replace(/[–—]/g,"-").replace(/\s+/g," ").replace(/[^\x20-\x7e\xa0-\xff]/g,"?").trim();}
+function pdfWidth(t,size,bold){var ctx=pdfCtx||(pdfCtx=document.createElement("canvas").getContext("2d"));ctx.font=(bold?"bold ":"")+"100px Helvetica, Arial, sans-serif";return ctx.measureText(t).width*size/100*1.02;}
+function pdfWrap(t,max,size,bold){
+  var out=[],line="";
+  pdfClean(t).split(" ").forEach(function(w){
+    var next=line?line+" "+w:w;
+    if(pdfWidth(next,size,bold)<=max){line=next;return;}
+    if(line)out.push(line);
+    line="";
+    for(var i=0;i<w.length;i++){if(line&&pdfWidth(line+w[i],size,bold)>max){out.push(line);line="";}line+=w[i];}
+  });
+  out.push(line);return out;
+}
+function mapPhoto(s,layer,z,w,h){
+  var n=256*Math.pow(2,z),sin=Math.sin(s.lat*Math.PI/180);
+  var cx=(Number(s.lng)+180)/360*n,cy=(0.5-Math.log((1+sin)/(1-sin))/(4*Math.PI))*n;
+  var cv=document.createElement("canvas");cv.width=w;cv.height=h;
+  var g=cv.getContext("2d"),x0=cx-w/2,y0=cy-h/2,jobs=[],ok=0;
+  for(var tx=Math.floor(x0/256);tx<=Math.floor((x0+w)/256);tx++)for(var ty=Math.floor(y0/256);ty<=Math.floor((y0+h)/256);ty++)(function(tx,ty){
+    jobs.push(new Promise(function(done){
+      var im=new Image();im.crossOrigin="anonymous";setTimeout(done,8000);
+      im.onload=function(){g.drawImage(im,tx*256-x0,ty*256-y0);ok++;done();};im.onerror=done;
+      im.src="https://server.arcgisonline.com/ArcGIS/rest/services/"+layer+"/MapServer/tile/"+z+"/"+ty+"/"+tx;
+    }));
+  })(tx,ty);
+  return Promise.all(jobs).then(function(){
+    if(ok<jobs.length)return null;
+    g.fillStyle="#dc2626";g.strokeStyle="#fff";g.lineWidth=4;
+    g.beginPath();g.moveTo(w/2,h/2);g.bezierCurveTo(w/2-34,h/2-36,w/2-24,h/2-66,w/2,h/2-66);g.bezierCurveTo(w/2+24,h/2-66,w/2+34,h/2-36,w/2,h/2);g.fill();g.stroke();
+    g.fillStyle="#fff";g.beginPath();g.arc(w/2,h/2-44,9,0,7);g.fill();
+    try{return {w:w,h:h,data:atob(cv.toDataURL("image/jpeg",0.85).split(",")[1])};}catch(e){return null;}
+  });
+}
+function siteSheet(s){
+  showToast("Preparando ficha con mapa…");
+  var geo=hasGeo(s);
+  Promise.all(geo?[mapPhoto(s,"World_Imagery",17,1110,580),mapPhoto(s,"World_Street_Map",15,490,490)]:[null,null]).then(function(img){
+    var c="",links=[],images=[],PH=842;
+    function rect(x,top,w,h,color){c+=color+" rg "+x+" "+(PH-top-h)+" "+w+" "+h+" re f\n";}
+    function text(t,x,top,size,bold,color){c+=(color||"0.06 0.09 0.16")+" rg BT /F"+(bold?2:1)+" "+size+" Tf "+x+" "+(PH-top)+" Td ("+pdfClean(t).replace(/[\\()]/g,"\\$&")+") Tj ET\n";}
+    function lines(t,x,top,max,size,bold,limit,color){pdfWrap(t,max,size,bold).slice(0,limit).forEach(function(l,i){text(l,x,top+i*size*1.2,size,bold,color);});}
+    function photo(im,x,top,w,h,url){
+      if(!im){rect(x,top,w,h,"0.91 0.93 0.96");text(geo?"Mapa no disponible sin conexión":"Sitio sin coordenadas",x+14,top+h/2,11,true,"0.39 0.45 0.55");return;}
+      images.push(im);c+="q "+w+" 0 0 "+h+" "+x+" "+(PH-top-h)+" cm /Im"+images.length+" Do Q\n";
+      links.push([x,PH-top-h,x+w,PH-top,url]);
+    }
+    function button(label,x,top,w,color,url){
+      rect(x,top,w,32,color);text(label,x+(w-pdfWidth(label,11,true))/2,top+20,11,true,"1 1 1");
+      links.push([x,PH-top-32,x+w,PH-top,url]);
+    }
+    var view=geo?"https://www.google.com/maps/search/?api=1&query="+s.lat+","+s.lng:"https://www.google.com/maps/search/?api=1&query="+placeQuery(s);
+    rect(0,0,595,96,"0.06 0.09 0.16");rect(0,96,595,5,"0.02 0.52 0.78");
+    text("FICHA INFORMATIVA",20,28,10,true,"0.22 0.74 0.97");
+    lines(s.nombre,20,54,555,20,true,1,"1 1 1");
+    text(s.codigo,20,78,12,false,"0.8 0.85 0.92");
+    [["ALTURA DE TORRE",s.altura,"0.73 0.11 0.11"],["TIPO DE TORRE",s.tipoTorre,"0.02 0.52 0.78"],["DEPARTAMENTO",s.departamento,"0.09 0.64 0.29"]].forEach(function(b,i){
+      var x=20+i*187;rect(x,112,181,52,"0.95 0.96 0.98");rect(x,112,5,52,b[2]);
+      text(b[0],x+14,128,8,true,"0.39 0.45 0.55");lines(b[1]||"Sin dato",x+14,147,160,12,true,2);
     });
-    out.push(line);return out;
-  }
+    photo(img[0],20,176,555,290,view);
+    button("VER EN GOOGLE MAPS",20,476,274,"0.11 0.31 0.85",view);
+    button("CÓMO LLEGAR",301,476,274,"0.09 0.64 0.29",mapsDest(s));
+    var top=524;
+    [["Dirección",s.direccion,3],["Coordenadas",geo?s.lat+", "+s.lng:"",1],["Distrito",s.distrito,1],["Provincia",s.provincia,1],["Acceso",s.acceso,3]].forEach(function(r){
+      var h=20+Math.max(1,Math.min(r[2],pdfWrap(r[1]||"Sin dato",284,11,true).length))*13.2;
+      rect(20,top,300,h,"0.95 0.96 0.98");text(r[0].toUpperCase(),28,top+12,7.5,true,"0.39 0.45 0.55");
+      lines(r[1]||"Sin dato",28,top+26,284,11,true,r[2]);top+=h+4;
+    });
+    photo(img[1],330,524,245,245,view);
+    text("Toca los mapas o los botones para abrir Google Maps.",20,812,9,false,"0.39 0.45 0.55");
+    if(img[0]||img[1])text("Mapas © Esri y sus proveedores",430,812,8,false,"0.39 0.45 0.55");
+    var obj=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>","",
+      "<< /Length "+c.length+" >>\nstream\n"+c+"endstream"],xo="",an="";
+    images.forEach(function(im,i){
+      obj.push("<< /Type /XObject /Subtype /Image /Width "+im.w+" /Height "+im.h+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+im.data.length+" >>\nstream\n"+im.data+"\nendstream");
+      xo+="/Im"+(i+1)+" "+obj.length+" 0 R ";
+    });
+    links.forEach(function(l){
+      obj.push("<< /Type /Annot /Subtype /Link /Rect ["+l.slice(0,4).join(" ")+"] /Border [0 0 0] /A << /S /URI /URI ("+l[4].replace(/[\\()]/g,"\\$&")+") >> >>");
+      an+=obj.length+" 0 R ";
+    });
+    obj[4]="<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << "+xo+">> >> /Contents 6 0 R /Annots ["+an+"] >>";
+    pdfSave(obj,"Ficha informativa - "+s.nombre);
+    showToast("Ficha descargada");
+  }).catch(function(){showToast("No se pudo crear la ficha");});
+}
+function pdfSave(obj,name){
+  var out="%PDF-1.4\n",off=[];
+  obj.forEach(function(o,i){off.push(out.length);out+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
+  var xref=out.length;
+  out+="xref\n0 "+(obj.length+1)+"\n0000000000 65535 f \n"+off.map(function(o){return String(o).padStart(10,"0")+" 00000 n \n";}).join("")+"trailer\n<< /Size "+(obj.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";
+  var bytes=new Uint8Array(out.length);for(var i=0;i<out.length;i++)bytes[i]=out.charCodeAt(i)&255;
+  var link=document.createElement("a");link.href=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+  link.download=name.replace(/[\\\/:*?"<>|]+/g,"-")+".pdf";document.body.appendChild(link);link.click();link.remove();
+}
+
+function savePdf(title,head,rows,widths,file){
+  var PW=842,PH=595,M=20;
+  var k=(PW-2*M)/widths.reduce(function(x,y){return x+y;},0),W=widths.map(function(w){return w*k;});
   function layout(cells,size,bold){
-    var lines=cells.map(function(c,i){return wrap(c,W[i]-4,size,bold);});
+    var lines=cells.map(function(c,i){return pdfWrap(c,W[i]-4,size,bold);});
     return {lines:lines,h:Math.max.apply(null,lines.map(function(l){return l.length;}))*size*1.15+5,bold:bold};
   }
   var size=9,H,R,total;
@@ -498,7 +585,7 @@ function savePdf(title,head,rows,widths,file){
   }
   function newPage(){
     if(c)pages.push(c);c="";y=PH-M;
-    if(!pages.length){var t=clean(title);c+="0 0 0 rg\n"+text(t,(PW-width(t,14,true))/2,y-12,14,true);y-=28;}
+    if(!pages.length){var t=pdfClean(title);c+="0 0 0 rg\n"+text(t,(PW-pdfWidth(t,14,true))/2,y-12,14,true);y-=28;}
     row(H,true);
   }
   newPage();
@@ -562,7 +649,7 @@ function renderSiteCard(){
     var fail=function(){showToast("No se pudo copiar: "+coordTxt);};
     try{navigator.clipboard.writeText(coordTxt).then(function(){showToast("Coordenadas copiadas");},fail);}catch(e){fail();}
   };
-  document.getElementById("btnPdfSite").onclick=function(){savePdf("FICHA INFORMATIVA - "+s.nombre,["CAMPO","DATO"],[["Código",s.codigo],["Nombre",s.nombre],["Dirección",s.direccion],["Coordenadas",hasGeo(s)?s.lat+", "+s.lng:""],["Distrito",s.distrito],["Provincia",s.provincia],["Departamento",s.departamento],["Tipo de torre",s.tipoTorre],["Altura de torre",s.altura],["Acceso",s.acceso]],[160,640],"Ficha informativa - "+s.nombre);};
+  document.getElementById("btnPdfSite").onclick=function(){siteSheet(s);};
 }
 
 function printDoc(title){
@@ -641,9 +728,9 @@ function renderAssignments(){
       var diaTxt=it.fecha?dayInfo.map[it.fecha]:"—";
       return '<tr class="'+stCls+'">'+
         '<td><span class="item-num" data-cyc="'+a.id+'|'+it.codigo+'" title="Tocar para cambiar estado">'+(idx+1)+'</span></td>'+
-        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><div class="site-name">'+esc(st.nombre)+'</div><div style="font-size:11px">'+esc(st.codigo)+'</div><div class="site-dir">'+esc(st.direccion||[st.distrito,st.provincia].filter(Boolean).join(", ")||"Sin dirección")+'</div>'+coordLink(st)+'</td>'+
+        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><div class="site-name">'+esc(st.nombre)+'</div><div style="font-size:11px">'+esc(st.codigo)+'</div><div class="site-dir">'+esc(st.direccion||[st.distrito,st.provincia].filter(Boolean).join(", ")||"Sin dirección")+'</div>'+'<div class="tower">🗼 Altura: <strong>'+esc(st.altura||"sin dato")+'</strong>'+(st.tipoTorre?' • '+esc(st.tipoTorre):'')+'</div>'+coordLink(st)+'</td>'+
         '<td>'+st.departamento+'</td>'+
-        '<td><strong>'+diaTxt+'</strong></td>'+
+        '<td><strong>'+diaTxt+'</strong><div style="font-size:11px">'+fmtDM(it.fecha)+'</div></td>'+
         '<td class="no-print">'+(p2Locked&&!adminActive?'':'<button class="rm-x" data-rm="'+a.id+'|'+esc(it.codigo)+'" title="Quitar sitio" aria-label="Quitar sitio">✕</button>')+'</td>'+
       '</tr>'+
       (isExp?'<tr class="detail-row"><td colspan="5"><div class="det-grid">'+
@@ -734,7 +821,10 @@ function renderAssignments(){
     el.onchange=function(){
       var a=assignments.find(function(x){return x.id===el.getAttribute("data-asg");});if(!a)return;
       var it=a.items.find(function(i){return i.codigo===el.getAttribute("data-code");});if(!it)return;
-      it.fecha=el.value;saveAll();renderAssignments();
+      if(el.value&&el.value<"2000")return;
+      it.fecha=el.value;
+      a.items.sort(function(x,y){return (x.fecha||"9999").localeCompare(y.fecha||"9999");});
+      activeDayByAsg[a.id]="ALL";saveAll();renderAssignments();showToast("Ordenado por fecha");
     };
   });
   box.querySelectorAll("[data-rm]").forEach(function(el){
