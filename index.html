@@ -4,7 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Estaciones ATP</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
+.map-modes{display:flex;gap:6px;margin:10px 0 6px}
+.map-modes button{flex:1}
+.map-modes button.active{background:#0284c7;color:#fff;border-color:#0284c7}
+.map-host{height:320px;border-radius:10px;overflow:hidden;border:1px solid var(--border);position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--muted)}
+.map-host iframe{width:100%;height:100%;border:0}
+#fullMapBody .map-host{height:calc(100vh - 130px)}
+.pdf-big{width:100%;padding:13px;margin-bottom:8px;border:none;border-radius:10px;background:#b91c1c;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
+.site-name{font-size:14px;font-weight:800;text-transform:uppercase}
 :root{--bg:#f1f5f9;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--accent:#0284c7;--accent2:#0f172a;--red:#b91c1c;--green:#16a34a;--amber:#d97706;--radius:14px;--shadow:0 2px 10px rgba(15,23,42,.08)}
 body.dark{--bg:#0b1120;--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--border:#334155;--shadow:0 2px 12px rgba(0,0,0,.4)}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -239,7 +249,7 @@ fixData();
 var p2Locked=sGet("atp_p2_lock",false);
 var adminActive=false;
 var logoTaps=0,logoTimer=null;
-var currentSite=sites[0]||null;
+var currentSite=sites.find(function(s){return Number(s.lat)&&Number(s.lng);})||sites[0]||null;
 var userGps=null;
 var editingIdx=-1;
 var delTargetId=null;
@@ -283,7 +293,7 @@ document.querySelectorAll(".tab").forEach(function(b){
     document.getElementById("t1").style.display=id==="t1"?"block":"none";
     document.getElementById("t2").style.display=id==="t2"?"block":"none";
     document.getElementById("fabAddAsg").style.display=id==="t2"?"block":"none";
-    if(id==="t2")renderAssignments();
+    if(id==="t2")renderAssignments();else renderSiteCard();
   };
 });
 
@@ -369,22 +379,130 @@ searchInp.oninput=function(){
 };
 document.addEventListener("click",function(e){if(!e.target.closest(".search-box"))suggBox.style.display="none";});
 
-function buildSvgMap(pts,labelTitle){
-  var W=600,H=230,pad=32;
+var mapMode="calle",liveMaps={},routeCache={};
+function mapHtml(key){
+  return '<div class="map-modes no-print">'+[["calle","🗺️ Mapa"],["sat","🛰️ Satélite"],["traf","🚦 Tráfico"]].map(function(m){return '<button class="nav-btn '+(mapMode===m[0]?"active":"")+'" data-mode="'+m[0]+'">'+m[1]+'</button>';}).join("")+'</div><div class="map-host" id="map_'+key+'"></div>';
+}
+function getRoute(pts){
+  var k=pts.map(function(p){return p.lng+","+p.lat;}).join(";");
+  if(!routeCache[k])routeCache[k]=fetch("https://router.project-osrm.org/route/v1/driving/"+k+"?overview=full&geometries=geojson").then(function(r){return r.json();}).then(function(d){if(d.code!=="Ok")throw new Error(d.code);return d.routes[0];}).catch(function(e){delete routeCache[k];throw e;});
+  return routeCache[k];
+}
+function mountMap(key,pts,info){
+  var el=document.getElementById("map_"+key);
+  if(liveMaps[key]){liveMaps[key].remove();delete liveMaps[key];}
+  if(!el||!el.offsetParent)return;
   pts=pts.filter(hasGeo);
-  if(!pts.length)return '<svg class="map-svg" viewBox="0 0 '+W+' '+H+'"><text x="300" y="118" text-anchor="middle" fill="#64748b" font-size="14">Sin coordenadas</text></svg>';
-  var lats=pts.map(function(p){return p.lat;}),lngs=pts.map(function(p){return p.lng;});
-  var minLa=Math.min.apply(null,lats),maxLa=Math.max.apply(null,lats),minLn=Math.min.apply(null,lngs),maxLn=Math.max.apply(null,lngs);
-  if(maxLa-minLa<0.01){minLa-=0.02;maxLa+=0.02;}if(maxLn-minLn<0.01){minLn-=0.02;maxLn+=0.02;}
-  function px(ln){return pad+((ln-minLn)/(maxLn-minLn))*(W-pad*2);}
-  function py(la){return H-pad-((la-minLa)/(maxLa-minLa))*(H-pad*2);}
-  var grid="";for(var i=1;i<5;i++){grid+='<line x1="0" y1="'+(H*i/5)+'" x2="'+W+'" y2="'+(H*i/5)+'" stroke="#cbd5e1" stroke-dasharray="4 4" stroke-width="1"/>';}
-  var poly=pts.length>1?'<polyline fill="none" stroke="#0284c7" stroke-width="3" stroke-dasharray="6 4" points="'+pts.map(function(p){return px(p.lng)+","+py(p.lat);}).join(" ")+'"/>':"";
-  var pins=pts.map(function(p){
-    var x=px(p.lng),y=py(p.lat);
-    return '<g><circle cx="'+x+'" cy="'+y+'" r="12" fill="'+(p.color||"#dc2626")+'" stroke="#fff" stroke-width="2"/><text x="'+x+'" y="'+(y+4)+'" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">'+(p.num||"•")+'</text><text x="'+x+'" y="'+(y-16)+'" text-anchor="middle" style="fill:var(--text)" font-size="10" font-weight="bold">'+(p.short||"")+'</text></g>';
-  }).join("");
-  return '<svg class="map-svg" viewBox="0 0 '+W+' '+H+'"><rect width="'+W+'" height="'+H+'" fill="none"/>'+grid+poly+pins+'<text x="10" y="18" style="fill:var(--text)" font-size="11" font-weight="bold">'+(labelTitle||"")+'</text></svg>';
+  if(!pts.length){el.textContent="Sin coordenadas";return;}
+  function ll(p){return p.lat+","+p.lng;}
+  if(mapMode==="traf"){
+    var part=pts.slice(0,10);
+    var q=part.length>1?"saddr="+ll(part[0])+"&daddr="+part.slice(1).map(ll).join("+to:"):"q="+ll(part[0])+"&z=15";
+    el.innerHTML='<iframe title="Mapa con tráfico" loading="lazy" allowfullscreen src="https://maps.google.com/maps?'+q+'&layer=t&hl=es&output=embed"></iframe>';
+  }else if(!window.L){el.textContent="No se pudo cargar el mapa. Revisa tu conexión.";}
+  else{
+    el.textContent="";
+    var map=liveMaps[key]=L.map(el);
+    if(mapMode==="sat")L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:18,attribution:"Imágenes © Esri"}).addTo(map);
+    else L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+    pts.forEach(function(p){L.circleMarker([p.lat,p.lng],{radius:11,color:"#fff",weight:2,fillColor:p.color||"#dc2626",fillOpacity:1}).addTo(map).bindTooltip(esc((p.num?p.num+". ":"")+(p.name||p.short)),{permanent:pts.length<9,direction:"top"});});
+    map.fitBounds(L.latLngBounds(pts.map(function(p){return [p.lat,p.lng];})),{padding:[35,35],maxZoom:16});
+  }
+  if(pts.length<2)return;
+  if(info)info.textContent="Calculando ruta por carretera…";
+  var mine=liveMaps[key];
+  getRoute(pts).then(function(rt){
+    if(mine&&liveMaps[key]===mine)L.polyline(rt.geometry.coordinates.map(function(c){return [c[1],c[0]];}),{color:"#2563eb",weight:5,opacity:.85}).addTo(mine);
+    if(info)info.innerHTML=rt.legs.map(function(g,i){return '<div>Tramo '+esc(pts[i].num)+'→'+esc(pts[i+1].num)+': <strong>'+(g.distance/1000).toFixed(1)+' km</strong> por carretera (~'+Math.round(g.duration/60)+' min sin tráfico)</div>';}).join("")+'<div><strong>Total: '+(rt.distance/1000).toFixed(1)+' km</strong></div>';
+  }).catch(function(){if(info)info.textContent="No se pudo calcular la ruta por carretera. Usa el botón Ruta Maps.";});
+}
+document.addEventListener("click",function(e){
+  var b=e.target.closest("[data-mode]");if(!b)return;
+  mapMode=b.getAttribute("data-mode");renderSiteCard();renderAssignments();
+  if(document.getElementById("fullMapOverlay").classList.contains("show"))showFull();
+});
+var fullData=null;
+function showFull(){
+  document.getElementById("fullMapBody").innerHTML=mapHtml("full")+'<div id="fullInfo" style="font-size:11px;margin-top:6px"></div>';
+  mountMap("full",fullData,document.getElementById("fullInfo"));
+}
+
+function downloadPdf(a){
+  if(!a.items.length){showToast("La asignación no tiene sitios");return;}
+  var LARGO={Ene:"ENERO",Feb:"FEBRERO",Mar:"MARZO",Abr:"ABRIL",May:"MAYO",Jun:"JUNIO",Jul:"JULIO",Ago:"AGOSTO",Sep:"SETIEMBRE",Oct:"OCTUBRE",Nov:"NOVIEMBRE",Dic:"DICIEMBRE"};
+  var title="ASIGNACIÓN DEL MES DE "+LARGO[a.mes]+" - "+(a.dptos.join(", ")||"PERÚ")+" - 20"+a.anio;
+  var rows=a.items.slice().sort(function(x,y){return (x.fecha||"9999").localeCompare(y.fecha||"9999");}).map(function(it,i){
+    var s=findSite(it.codigo)||{};
+    return [i+1,it.codigo,s.nombre||"No encontrado",it.fecha?it.fecha.split("-").reverse().join("/"):"",hasGeo(s)?s.lat+", "+s.lng:"",s.direccion||"",s.distrito||"",s.provincia||"",s.departamento||"",s.tipoTorre||"",s.altura||""];
+  });
+  savePdf(title,["ITEM","CÓDIGO","NOMBRE","FECHA","COORDENADAS","DIRECCIÓN","DISTRITO","PROVINCIA","DEPARTAMENTO","TIPO DE TORRE","ALTURA TORRE"],rows,[26,62,96,50,68,150,70,82,72,72,38]);
+}
+function savePdf(title,head,rows,widths){
+  var PW=842,PH=595,M=20,ctx=document.createElement("canvas").getContext("2d");
+  var k=(PW-2*M)/widths.reduce(function(x,y){return x+y;},0),W=widths.map(function(w){return w*k;});
+  function clean(t){return String(t==null?"":t).replace(/[“”]/g,'"').replace(/[‘’´]/g,"'").replace(/[–—]/g,"-").replace(/\s+/g," ").replace(/[^\x20-\x7e\xa0-\xff]/g,"?").trim();}
+  function width(t,size,bold){ctx.font=(bold?"bold ":"")+"100px Helvetica, Arial, sans-serif";return ctx.measureText(t).width*size/100*1.02;}
+  function wrap(t,max,size,bold){
+    var out=[],line="";
+    clean(t).split(" ").forEach(function(w){
+      var next=line?line+" "+w:w;
+      if(width(next,size,bold)<=max){line=next;return;}
+      if(line)out.push(line);
+      line="";
+      for(var i=0;i<w.length;i++){if(line&&width(line+w[i],size,bold)>max){out.push(line);line="";}line+=w[i];}
+    });
+    out.push(line);return out;
+  }
+  function layout(cells,size,bold){
+    var lines=cells.map(function(c,i){return wrap(c,W[i]-4,size,bold);});
+    return {lines:lines,h:Math.max.apply(null,lines.map(function(l){return l.length;}))*size*1.15+5,bold:bold};
+  }
+  var size=9,H,R,total;
+  for(;;){
+    H=layout(head,Math.min(size,7),true);H.size=Math.min(size,7);
+    R=rows.map(function(r){var o=layout(r,size,false);o.size=size;return o;});
+    total=R.reduce(function(t,r){return t+r.h;},H.h);
+    if(total<=PH-2*M-28||size<=5)break;
+    size-=0.5;
+  }
+  function str(t){return "("+t.replace(/[\\()]/g,"\\$&")+")";}
+  function text(t,x,y,size,bold){return "BT /F"+(bold?2:1)+" "+size+" Tf "+x.toFixed(2)+" "+y.toFixed(2)+" Td "+str(t)+" Tj ET\n";}
+  var pages=[],c="",y=0;
+  function row(r,isHead){
+    var x=M;
+    r.lines.forEach(function(ls,i){
+      c+=(isHead?"0.725 0.11 0.11 rg ":"1 1 1 rg ")+"0.6 0.6 0.6 RG 0.5 w "+x.toFixed(2)+" "+(y-r.h).toFixed(2)+" "+W[i].toFixed(2)+" "+r.h.toFixed(2)+" re B\n";
+      c+=isHead?"1 1 1 rg\n":"0 0 0 rg\n";
+      ls.forEach(function(l,n){c+=text(l,x+2,y-3-r.size*(0.85+n*1.15),r.size,r.bold);});
+      x+=W[i];
+    });
+    y-=r.h;
+  }
+  function newPage(){
+    if(c)pages.push(c);c="";y=PH-M;
+    if(!pages.length){var t=clean(title);c+="0 0 0 rg\n"+text(t,(PW-width(t,14,true))/2,y-12,14,true);y-=28;}
+    row(H,true);
+  }
+  newPage();
+  R.forEach(function(r){if(y-r.h<M)newPage();row(r,false);});
+  pages.push(c);
+  var obj=["<< /Type /Catalog /Pages 2 0 R >>","",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"],kids=[];
+  pages.forEach(function(pg){
+    var n=obj.length+1;kids.push(n+" 0 R");
+    obj.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+PW+" "+PH+"] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents "+(n+1)+" 0 R >>");
+    obj.push("<< /Length "+pg.length+" >>\nstream\n"+pg+"endstream");
+  });
+  obj[1]="<< /Type /Pages /Kids ["+kids.join(" ")+"] /Count "+kids.length+" >>";
+  var out="%PDF-1.4\n",off=[];
+  obj.forEach(function(o,i){off.push(out.length);out+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
+  var xref=out.length;
+  out+="xref\n0 "+(obj.length+1)+"\n0000000000 65535 f \n"+off.map(function(o){return String(o).padStart(10,"0")+" 00000 n \n";}).join("")+"trailer\n<< /Size "+(obj.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";
+  var bytes=new Uint8Array(out.length);for(var i=0;i<out.length;i++)bytes[i]=out.charCodeAt(i)&255;
+  var link=document.createElement("a");link.href=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+  link.download=title.replace(/[^A-Za-z0-9ÁÉÍÓÚÑ-]+/g,"_")+".pdf";document.body.appendChild(link);link.click();link.remove();
+  showToast("PDF descargado");
 }
 
 function renderSiteCard(){
@@ -392,7 +510,7 @@ function renderSiteCard(){
   if(!currentSite){box.innerHTML='<div class="empty">Selecciona una estación.</div>';return;}
   var s=currentSite;
   var idx=sites.indexOf(s);
-  var pts=[{lat:s.lat,lng:s.lng,num:"S",short:s.codigo,color:"#dc2626"}];
+  var pts=[{lat:s.lat,lng:s.lng,num:"S",name:s.nombre,short:s.codigo,color:"#dc2626"}];
   if(userGps&&hasGeo(s))pts.push({lat:userGps.lat,lng:userGps.lng,num:"YO",short:"GPS",color:"#0284c7"});
   var mapsUrl=mapsDest(s);
   var coordTxt=hasGeo(s)?s.lat+", "+s.lng:"Sin coordenadas";
@@ -411,7 +529,7 @@ function renderSiteCard(){
       '<div class="kv"><div class="k">Coordenadas</div><div class="v">'+coordTxt+'</div></div>'+
       '<div class="kv"><div class="k">Altura / Torre</div><div class="v">'+esc(s.altura||"—")+' • '+esc(s.tipoTorre||"—")+'</div></div>'+
     '</div>'+
-    buildSvgMap(pts,s.codigo+" • "+s.departamento)+
+    mapHtml("site")+
     '<div class="actions-5 no-print">'+
       '<a class="act-btn maps" href="'+mapsUrl+'" target="_blank"><span>🗺️</span>Maps</a>'+
       '<a class="act-btn indrive" href="indrive://" data-ind="'+esc(s.codigo)+'"><span>🚗</span>inDrive</a>'+
@@ -419,6 +537,7 @@ function renderSiteCard(){
       '<button class="act-btn" id="btnCopyCoords"><span>📋</span>Copiar</button>'+
       '<button class="act-btn pdf" id="btnPdfSite"><span>📄</span>PDF</button>'+
     '</div>';
+  mountMap("site",[pts[0]]);
   var ec=document.getElementById("editCurSite");if(ec)ec.onclick=function(){openSiteModal(idx);};
   document.getElementById("btnCopyCoords").onclick=function(){
     if(!hasGeo(s)){showToast("Este sitio no tiene coordenadas");return;}
@@ -449,6 +568,15 @@ document.getElementById("fabAddAsg").onclick=function(){
   saveAll();renderAssignments();showToast("Nueva asignación creada");
 };
 
+function asgPoints(a,day){
+  var out=[],col={visitado:"#16a34a",sin_acceso:"#dc2626",observado:"#d97706"};
+  a.items.slice().sort(function(x,y){return (x.fecha||"9999").localeCompare(y.fecha||"9999");}).forEach(function(it,i){
+    var st=findSite(it.codigo);
+    if(hasGeo(st)&&(day==="ALL"||it.fecha===day))out.push({lat:st.lat,lng:st.lng,num:String(i+1),name:st.nombre,short:st.codigo,color:col[it.estado]||"#0284c7"});
+  });
+  return out;
+}
+
 function renderAssignments(){
   updateAdminInfo();
   var box=document.getElementById("asgList");
@@ -476,13 +604,8 @@ function renderAssignments(){
       var st=findSite(it.codigo);if(!hasGeo(st))return;
       var idx=sortedItems.indexOf(it);
       var col=it.estado==="visitado"?"#16a34a":it.estado==="sin_acceso"?"#dc2626":it.estado==="observado"?"#d97706":"#0284c7";
-      mapPts.push({lat:st.lat,lng:st.lng,num:String(idx+1),short:st.codigo,color:col});
+      mapPts.push({lat:st.lat,lng:st.lng,num:String(idx+1),name:st.nombre,short:st.codigo,color:col});
     });
-    var tramos="";
-    for(var i=0;i<mapPts.length-1;i++){
-      var km=distKm(mapPts[i].lat,mapPts[i].lng,mapPts[i+1].lat,mapPts[i+1].lng);
-      tramos+='<div style="font-size:11px;color:var(--muted);padding:2px 0">Tramo '+mapPts[i].num+'→'+mapPts[i+1].num+': <strong>'+km.toFixed(1)+' km</strong> (en línea recta, ~'+Math.max(4,Math.round(km/30*60))+' min)</div>';
-    }
     var routes=[];
     for(var r=0;r<mapPts.length;r+=10){
       var part=mapPts.slice(r,r+10),dest=part[part.length-1];
@@ -500,7 +623,7 @@ function renderAssignments(){
       var diaTxt=it.fecha?dayInfo.map[it.fecha]:"—";
       return '<tr class="'+stCls+'">'+
         '<td><span class="item-num" data-cyc="'+a.id+'|'+it.codigo+'" title="Tocar para cambiar estado">'+(idx+1)+'</span></td>'+
-        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><strong>'+esc(st.codigo)+'</strong><div style="font-size:11px">'+esc(st.nombre)+'</div><div style="font-size:10px;color:var(--muted)">'+esc([st.distrito,st.provincia].filter(Boolean).join(", "))+'</div></td>'+
+        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><div class="site-name">'+esc(st.nombre)+'</div><div style="font-size:11px">'+esc(st.codigo)+'</div><div style="font-size:10px;color:var(--muted)">'+esc([st.distrito,st.provincia].filter(Boolean).join(", "))+'</div></td>'+
         '<td>'+st.departamento+'</td>'+
         '<td><strong>'+diaTxt+'</strong></td>'+
       '</tr>'+
@@ -533,12 +656,13 @@ function renderAssignments(){
           '<select class="sel asg-anio" data-asg="'+a.id+'" '+(p2Locked&&!adminActive?"disabled":"")+'>'+ANIOS.map(function(y){return '<option '+(y===a.anio?"selected":"")+'>'+y+'</option>';}).join("")+'</select>'+
           '<div class="dpto-wrap"><button class="dpto-btn" data-dptobtn="'+a.id+'">'+dptoLbl+' ▾</button><div class="dpto-pop" id="dp_'+a.id+'">'+dptoOpts+'</div></div>'+
         '</div>'+
-        (p2Locked&&!adminActive?'':'<div class="no-print" style="display:flex;gap:6px;margin-bottom:10px"><select class="sel add-site-sel" id="addsel_'+a.id+'">'+(a.open?sites.filter(function(s){var d=a.dptos.map(norm);return (!d.length||d.indexOf(norm(s.departamento))>=0)&&!a.items.some(function(i){return i.codigo===s.codigo;});}):[]).map(function(s){return '<option value="'+esc(s.codigo)+'">'+esc(s.codigo+' - '+s.nombre+' ('+s.departamento+')')+'</option>';}).join("")+'</select><button class="btn-xs green add-site-btn" data-asg="'+a.id+'">+ Añadir</button></div>')+
-        '<table><thead><tr><th>Ítem</th><th>Código / Nombre</th><th>Dpto</th><th>Día</th></tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="4" class="empty">Sin sitios asignados</td></tr>')+'</tbody></table>'+
+        (p2Locked&&!adminActive?'':'<div class="no-print" style="display:flex;gap:6px;margin-bottom:10px"><select class="sel add-site-sel" id="addsel_'+a.id+'">'+(a.open?sites.filter(function(s){var d=a.dptos.map(norm);return (!d.length||d.indexOf(norm(s.departamento))>=0)&&!a.items.some(function(i){return i.codigo===s.codigo;});}):[]).map(function(s){return '<option value="'+esc(s.codigo)+'">'+esc(s.nombre+' - '+s.codigo+' ('+s.departamento+')')+'</option>';}).join("")+'</select><button class="btn-xs green add-site-btn" data-asg="'+a.id+'">+ Añadir</button></div>')+
+        '<button class="pdf-big no-print" data-pdfasg="'+a.id+'">📄 DESCARGAR PDF</button>'+
+        '<table><thead><tr><th>Ítem</th><th>Nombre del sitio</th><th>Dpto</th><th>Día</th></tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="4" class="empty">Sin sitios asignados</td></tr>')+'</tbody></table>'+
         '<div style="margin-top:12px">'+
           '<div class="route-bar no-print">'+dayPills+'</div>'+
-          buildSvgMap(mapPts,"Ruta • "+a.mes+" "+a.anio)+
-          (tramos?'<div style="margin-top:6px">'+tramos+'</div>':'')+
+          mapHtml(a.id)+
+          '<div id="info_'+a.id+'" style="font-size:11px;margin-top:6px"></div>'+
           '<div class="nav-row no-print">'+
             routeBtns+
             '<a class="nav-btn indrive" href="indrive://">🚗 inDrive</a>'+
@@ -549,7 +673,7 @@ function renderAssignments(){
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px" class="no-print">'+
           '<div class="save-st"><span class="dot-g"></span>Guardado localmente • '+nowHM()+'</div>'+
           '<div style="display:flex;gap:6px">'+
-            '<button class="btn-xs blue" data-pdfasg="'+a.id+'">PDF</button>'+
+            
             (p2Locked&&!adminActive?'':'<button class="btn-xs red" data-delasg="'+a.id+'">Eliminar</button>')+
           '</div>'+
         '</div>'+
@@ -631,21 +755,20 @@ function renderAssignments(){
   box.querySelectorAll("[data-fullmap]").forEach(function(el){
     el.onclick=function(){
       var a=assignments.find(function(x){return x.id===el.getAttribute("data-fullmap");});if(!a)return;
-      var pts=[];a.items.slice().sort(function(x,y){return (x.fecha||"9999").localeCompare(y.fecha||"9999");}).forEach(function(it,i){var st=findSite(it.codigo);if(st)pts.push({lat:st.lat,lng:st.lng,num:String(i+1),short:st.codigo,color:"#0284c7"});});
       document.getElementById("fullMapTitle").textContent="Ruta • "+a.mes+" "+a.anio;
-      document.getElementById("fullMapBody").innerHTML=buildSvgMap(pts,a.dptos.join(", "));
+      fullData=asgPoints(a,"ALL");
       document.getElementById("fullMapOverlay").classList.add("show");
+      showFull();
     };
   });
   box.querySelectorAll("[data-pdfasg]").forEach(function(el){
-    el.onclick=function(){
-      var a=assignments.find(function(x){return x.id===el.getAttribute("data-pdfasg");});if(!a)return;
-      if(!a.open){a.open=true;saveAll();renderAssignments();}
-      var card=document.querySelector('[data-card="'+a.id+'"]');
-      if(card)card.classList.add("print-target");
-      document.body.classList.add("print-one");
-      printDoc("Asignación de sitios "+a.mes+" "+(a.dptos.join("-")||"Peru")+" "+a.anio);
-    };
+    el.onclick=function(){var a=assignments.find(function(x){return x.id===el.getAttribute("data-pdfasg");});if(a)downloadPdf(a);};
+  });
+  assignments.forEach(function(a){
+    if(!a.open)return;
+    var day=activeDayByAsg[a.id]||"ALL",days=computeDays(a.items).dates;
+    if(days.indexOf(day)<0)day="ALL";
+    mountMap(a.id,asgPoints(a,day),document.getElementById("info_"+a.id));
   });
   box.querySelectorAll("[data-delasg]").forEach(function(el){
     el.onclick=function(){
