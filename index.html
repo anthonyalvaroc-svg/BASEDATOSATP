@@ -14,6 +14,22 @@
 .map-host iframe{width:100%;height:100%;border:0}
 #fullMapBody .map-host{height:calc(100vh - 130px)}
 .pdf-big{width:100%;padding:13px;margin-bottom:8px;border:none;border-radius:10px;background:#b91c1c;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
+.add-site-sel{flex:1;min-width:0}
+.pdf-mini{flex-shrink:0;padding:6px 10px;border:none;border-radius:8px;background:#b91c1c;color:#fff;font-size:11px;font-weight:800;cursor:pointer}
+.site-dir{font-size:12px;font-weight:600;margin:2px 0}
+.coord{font-size:11px;color:var(--accent);text-decoration:underline}
+.coord-no{font-size:11px;color:var(--muted)}
+.rm-x{background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer;padding:6px}
+.add-box{position:relative;flex:1;min-width:0}
+.add-box .inp{padding:7px 9px;font-size:12px}
+.lbl{font-size:10px;font-weight:800;color:#0f172a;border:2px solid;padding:2px 5px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;font-weight:700;margin-top:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:99px;margin-right:4px}
+.legend b{flex-basis:100%;color:var(--muted)}
+.leaflet-tooltip.lbl-0284c7{border-color:#0284c7}
+.leaflet-tooltip.lbl-16a34a{border-color:#16a34a}
+.leaflet-tooltip.lbl-dc2626{border-color:#dc2626}
+.leaflet-tooltip.lbl-d97706{border-color:#d97706}
 .site-name{font-size:14px;font-weight:800;text-transform:uppercase}
 :root{--bg:#f1f5f9;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--accent:#0284c7;--accent2:#0f172a;--red:#b91c1c;--green:#16a34a;--amber:#d97706;--radius:14px;--shadow:0 2px 10px rgba(15,23,42,.08)}
 body.dark{--bg:#0b1120;--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--border:#334155;--shadow:0 2px 12px rgba(0,0,0,.4)}
@@ -261,6 +277,7 @@ function norm(t){return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/
 function esc(t){return String(t==null?"":t).replace(/[&<>"']/g,function(c){return "&#"+c.charCodeAt(0)+";";});}
 function hasGeo(s){return !!(s&&Number(s.lat)&&Number(s.lng));}
 function placeQuery(s){return encodeURIComponent([s.direccion||s.nombre,s.distrito,s.provincia,s.departamento,"Peru"].filter(Boolean).join(", "));}
+function coordLink(s){return hasGeo(s)?'<a class="coord" href="https://www.google.com/maps/search/?api=1&query='+s.lat+','+s.lng+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">📍 '+s.lat+', '+s.lng+'</a>':'<span class="coord-no">Sin coordenadas</span>';}
 function mapsDest(s){return "https://www.google.com/maps/dir/?api=1&destination="+(hasGeo(s)?s.lat+","+s.lng:placeQuery(s))+"&travelmode=driving";}
 function fixData(){var F={"PE-CAJ-5053":["CAJAMARCA","CUTERVO","SOCOTA"],"PE-CAJ-5054":["CAJAMARCA","SANTA CRUZ","CATACHE"]};sites.forEach(function(s){var f=F[s.codigo];if(f&&(s.departamento==="CUTERVO"||s.departamento==="SANTA CRUZ")){s.departamento=f[0];s.provincia=f[1];s.distrito=f[2];}});}
 function fixPeruCoord(v){var n=parseFloat(v);if(isNaN(n))return 0;return n>0?-n:n;}
@@ -381,7 +398,8 @@ document.addEventListener("click",function(e){if(!e.target.closest(".search-box"
 
 var mapMode="calle",liveMaps={},routeCache={};
 function mapHtml(key){
-  return '<div class="map-modes no-print">'+[["calle","🗺️ Mapa"],["sat","🛰️ Satélite"],["traf","🚦 Tráfico"]].map(function(m){return '<button class="nav-btn '+(mapMode===m[0]?"active":"")+'" data-mode="'+m[0]+'">'+m[1]+'</button>';}).join("")+'</div><div class="map-host" id="map_'+key+'"></div>';
+  var legend=key==="site"?"":'<div class="legend">'+[["#0284c7","Pendiente"],["#16a34a","Visitado"],["#dc2626","Sin acceso"],["#d97706","Observado"]].map(function(c){return '<span><i style="background:'+c[0]+'"></i>'+c[1]+'</span>';}).join("")+(mapMode==="traf"?'<b>La vista Tráfico no muestra colores ni nombres: usa Mapa o Satélite.</b>':"")+'</div>';
+  return legend+'<div class="map-modes no-print">'+[["calle","🗺️ Mapa"],["sat","🛰️ Satélite"],["traf","🚦 Tráfico"]].map(function(m){return '<button class="nav-btn '+(mapMode===m[0]?"active":"")+'" data-mode="'+m[0]+'">'+m[1]+'</button>';}).join("")+'</div><div class="map-host" id="map_'+key+'"></div>';
 }
 function getRoute(pts){
   var k=pts.map(function(p){return p.lng+","+p.lat;}).join(";");
@@ -405,7 +423,7 @@ function mountMap(key,pts,info){
     var map=liveMaps[key]=L.map(el);
     if(mapMode==="sat")L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:18,attribution:"Imágenes © Esri"}).addTo(map);
     else L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
-    pts.forEach(function(p){L.circleMarker([p.lat,p.lng],{radius:11,color:"#fff",weight:2,fillColor:p.color||"#dc2626",fillOpacity:1}).addTo(map).bindTooltip(esc((p.num?p.num+". ":"")+(p.name||p.short)),{permanent:pts.length<9,direction:"top"});});
+    pts.forEach(function(p){L.circleMarker([p.lat,p.lng],{radius:11,color:"#fff",weight:2,fillColor:p.color||"#dc2626",fillOpacity:1}).addTo(map).bindTooltip(esc((p.num?p.num+". ":"")+(p.name||p.short)),{permanent:true,direction:"top",offset:[0,-9],className:"lbl lbl-"+(p.color||"#dc2626").slice(1),opacity:1})});
     map.fitBounds(L.latLngBounds(pts.map(function(p){return [p.lat,p.lng];})),{padding:[35,35],maxZoom:16});
   }
   if(pts.length<2)return;
@@ -437,7 +455,7 @@ function downloadPdf(a){
   });
   savePdf(title,["ITEM","CÓDIGO","NOMBRE","FECHA","COORDENADAS","DIRECCIÓN","DISTRITO","PROVINCIA","DEPARTAMENTO","TIPO DE TORRE","ALTURA TORRE"],rows,[26,62,96,50,68,150,70,82,72,72,38]);
 }
-function savePdf(title,head,rows,widths){
+function savePdf(title,head,rows,widths,file){
   var PW=842,PH=595,M=20,ctx=document.createElement("canvas").getContext("2d");
   var k=(PW-2*M)/widths.reduce(function(x,y){return x+y;},0),W=widths.map(function(w){return w*k;});
   function clean(t){return String(t==null?"":t).replace(/[“”]/g,'"').replace(/[‘’´]/g,"'").replace(/[–—]/g,"-").replace(/\s+/g," ").replace(/[^\x20-\x7e\xa0-\xff]/g,"?").trim();}
@@ -501,7 +519,7 @@ function savePdf(title,head,rows,widths){
   out+="xref\n0 "+(obj.length+1)+"\n0000000000 65535 f \n"+off.map(function(o){return String(o).padStart(10,"0")+" 00000 n \n";}).join("")+"trailer\n<< /Size "+(obj.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";
   var bytes=new Uint8Array(out.length);for(var i=0;i<out.length;i++)bytes[i]=out.charCodeAt(i)&255;
   var link=document.createElement("a");link.href=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
-  link.download=title.replace(/[^A-Za-z0-9ÁÉÍÓÚÑ-]+/g,"_")+".pdf";document.body.appendChild(link);link.click();link.remove();
+  link.download=(file?file.replace(/[\\\/:*?"<>|]+/g,"-"):title.replace(/[^A-Za-z0-9ÁÉÍÓÚÑ-]+/g,"_"))+".pdf";document.body.appendChild(link);link.click();link.remove();
   showToast("PDF descargado");
 }
 
@@ -544,7 +562,7 @@ function renderSiteCard(){
     var fail=function(){showToast("No se pudo copiar: "+coordTxt);};
     try{navigator.clipboard.writeText(coordTxt).then(function(){showToast("Coordenadas copiadas");},fail);}catch(e){fail();}
   };
-  document.getElementById("btnPdfSite").onclick=function(){printDoc("Ficha informativa - "+s.nombre);};
+  document.getElementById("btnPdfSite").onclick=function(){savePdf("FICHA INFORMATIVA - "+s.nombre,["CAMPO","DATO"],[["Código",s.codigo],["Nombre",s.nombre],["Dirección",s.direccion],["Coordenadas",hasGeo(s)?s.lat+", "+s.lng:""],["Distrito",s.distrito],["Provincia",s.provincia],["Departamento",s.departamento],["Tipo de torre",s.tipoTorre],["Altura de torre",s.altura],["Acceso",s.acceso]],[160,640],"Ficha informativa - "+s.nombre);};
 }
 
 function printDoc(title){
@@ -623,19 +641,15 @@ function renderAssignments(){
       var diaTxt=it.fecha?dayInfo.map[it.fecha]:"—";
       return '<tr class="'+stCls+'">'+
         '<td><span class="item-num" data-cyc="'+a.id+'|'+it.codigo+'" title="Tocar para cambiar estado">'+(idx+1)+'</span></td>'+
-        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><div class="site-name">'+esc(st.nombre)+'</div><div style="font-size:11px">'+esc(st.codigo)+'</div><div style="font-size:10px;color:var(--muted)">'+esc([st.distrito,st.provincia].filter(Boolean).join(", "))+'</div></td>'+
+        '<td class="row-toggle" data-key="'+rowKey+'" style="cursor:pointer"><div class="site-name">'+esc(st.nombre)+'</div><div style="font-size:11px">'+esc(st.codigo)+'</div><div class="site-dir">'+esc(st.direccion||[st.distrito,st.provincia].filter(Boolean).join(", ")||"Sin dirección")+'</div>'+coordLink(st)+'</td>'+
         '<td>'+st.departamento+'</td>'+
         '<td><strong>'+diaTxt+'</strong></td>'+
+        '<td class="no-print">'+(p2Locked&&!adminActive?'':'<button class="rm-x" data-rm="'+a.id+'|'+esc(it.codigo)+'" title="Quitar sitio" aria-label="Quitar sitio">✕</button>')+'</td>'+
       '</tr>'+
-      (isExp?'<tr class="detail-row"><td colspan="4"><div class="det-grid">'+
+      (isExp?'<tr class="detail-row"><td colspan="5"><div class="det-grid">'+
         '<div><strong>Fecha ejecución:</strong><br><input type="date" class="inp f-date" style="padding:4px 6px;font-size:12px;margin-top:2px" data-asg="'+a.id+'" data-code="'+it.codigo+'" value="'+(it.fecha||"")+'" '+(p2Locked&&!adminActive?"disabled":"")+'></div>'+
-        '<div><strong>Coords:</strong><br>'+(hasGeo(st)?st.lat+', '+st.lng:'Sin coordenadas')+'</div>'+
-        '<div><strong>Dirección:</strong><br>'+(st.direccion||"—")+'</div>'+
+        '<div><strong>Distrito / Provincia:</strong><br>'+esc([st.distrito,st.provincia].filter(Boolean).join(", ")||"—")+'</div>'+
         '<div><strong>Acceso / Torre:</strong><br>'+(st.acceso||"—")+' • '+(st.tipoTorre||"—")+'</div>'+
-      '</div><div class="nav-row">'+
-        '<a class="nav-btn primary" href="'+mapsDest(st)+'" target="_blank">🗺️ Maps</a>'+
-        '<a class="nav-btn indrive" href="indrive://" data-ind="'+esc(it.codigo)+'">🚗 inDrive</a>'+
-        (p2Locked&&!adminActive?'':'<button class="nav-btn" data-rm="'+a.id+'|'+it.codigo+'">Quitar</button>')+
       '</div></td></tr>':'');
     }).join("");
 
@@ -656,9 +670,10 @@ function renderAssignments(){
           '<select class="sel asg-anio" data-asg="'+a.id+'" '+(p2Locked&&!adminActive?"disabled":"")+'>'+ANIOS.map(function(y){return '<option '+(y===a.anio?"selected":"")+'>'+y+'</option>';}).join("")+'</select>'+
           '<div class="dpto-wrap"><button class="dpto-btn" data-dptobtn="'+a.id+'">'+dptoLbl+' ▾</button><div class="dpto-pop" id="dp_'+a.id+'">'+dptoOpts+'</div></div>'+
         '</div>'+
-        (p2Locked&&!adminActive?'':'<div class="no-print" style="display:flex;gap:6px;margin-bottom:10px"><select class="sel add-site-sel" id="addsel_'+a.id+'">'+(a.open?sites.filter(function(s){var d=a.dptos.map(norm);return (!d.length||d.indexOf(norm(s.departamento))>=0)&&!a.items.some(function(i){return i.codigo===s.codigo;});}):[]).map(function(s){return '<option value="'+esc(s.codigo)+'">'+esc(s.nombre+' - '+s.codigo+' ('+s.departamento+')')+'</option>';}).join("")+'</select><button class="btn-xs green add-site-btn" data-asg="'+a.id+'">+ Añadir</button></div>')+
-        '<button class="pdf-big no-print" data-pdfasg="'+a.id+'">📄 DESCARGAR PDF</button>'+
-        '<table><thead><tr><th>Ítem</th><th>Nombre del sitio</th><th>Dpto</th><th>Día</th></tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="4" class="empty">Sin sitios asignados</td></tr>')+'</tbody></table>'+
+        '<div class="no-print" style="display:flex;gap:6px;margin-bottom:10px;justify-content:flex-end">'+
+        (p2Locked&&!adminActive?'':'<div class="add-box"><input class="inp add-inp" data-asg="'+a.id+'" placeholder="🔍 Escribe el nombre o código" autocomplete="off"><div class="sugg add-sugg"></div></div>')+
+        '<button class="pdf-mini" data-pdfasg="'+a.id+'" title="Descargar PDF">📄 PDF</button></div>'+
+        '<table><thead><tr><th>Ítem</th><th>Nombre del sitio</th><th>Dpto</th><th>Día</th><th class="no-print"></th></tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="5" class="empty">Sin sitios asignados</td></tr>')+'</tbody></table>'+
         '<div style="margin-top:12px">'+
           '<div class="route-bar no-print">'+dayPills+'</div>'+
           mapHtml(a.id)+
@@ -723,7 +738,10 @@ function renderAssignments(){
     };
   });
   box.querySelectorAll("[data-rm]").forEach(function(el){
-    el.onclick=function(){var p=el.getAttribute("data-rm").split("|");var a=assignments.find(function(x){return x.id===p[0];});if(a){a.items=a.items.filter(function(i){return i.codigo!==p[1];});saveAll();renderAssignments();}};
+    el.onclick=function(){var p=el.getAttribute("data-rm").split("|");var a=assignments.find(function(x){return x.id===p[0];});if(!a)return;
+      var n=a.items.findIndex(function(i){return i.codigo===p[1];});if(n<0)return;
+      lastDeleted={lista:a.items,idx:n,item:a.items.splice(n,1)[0]};
+      saveAll();renderAssignments();showToast("Sitio quitado",true);};
   });
   box.querySelectorAll("[data-day]").forEach(function(el){
     el.onclick=function(){activeDayByAsg[el.getAttribute("data-asg")]=el.getAttribute("data-day");renderAssignments();};
@@ -793,7 +811,7 @@ document.getElementById("delConfirm").onclick=function(){
   document.getElementById("delModal").classList.remove("show");
 };
 document.getElementById("toastUndo").onclick=function(){
-  if(lastDeleted){assignments.splice(lastDeleted.idx,0,lastDeleted.item);lastDeleted=null;saveAll();renderAssignments();document.getElementById("toast").classList.remove("show");showToast("Asignación restaurada");}
+  if(lastDeleted){var l=lastDeleted.lista||assignments,msg=lastDeleted.lista?"Sitio restaurado":"Asignación restaurada";l.splice(lastDeleted.idx,0,lastDeleted.item);lastDeleted=null;saveAll();renderAssignments();document.getElementById("toast").classList.remove("show");showToast(msg);}
 };
 
 document.addEventListener("click",function(e){
@@ -801,6 +819,30 @@ document.addEventListener("click",function(e){
   var s=findSite(b.getAttribute("data-ind"));if(!hasGeo(s))return;
   try{navigator.clipboard.writeText(s.lat+", "+s.lng).then(function(){showToast("Coordenadas copiadas: pégalas en inDrive");},function(){});}catch(err){}
 });
+
+// Buscador para añadir sitios a una asignación
+var asgBox=document.getElementById("asgList");
+asgBox.addEventListener("input",function(e){
+  var inp=e.target.closest(".add-inp");if(!inp)return;
+  var box=inp.parentNode.querySelector(".add-sugg");
+  var words=norm(inp.value).split(/\s+/).filter(Boolean);
+  var a=assignments.find(function(x){return x.id===inp.getAttribute("data-asg");});
+  if(!a||!words.length){box.style.display="none";return;}
+  var dp=a.dptos.map(norm),q=words.join(" ");
+  var res=sites.filter(function(s){var t=norm(s.nombre+" "+s.codigo+" "+s.distrito+" "+s.provincia+" "+s.departamento);return words.every(function(w){return t.indexOf(w)>=0;});});
+  function rank(s){return (dp.indexOf(norm(s.departamento))>=0?0:10)+(norm(s.nombre).indexOf(q)===0?0:(norm(s.nombre).indexOf(q)>0?1:2));}
+  res.sort(function(x,y){return rank(x)-rank(y)||x.nombre.localeCompare(y.nombre);});
+  box.innerHTML=res.slice(0,30).map(function(s){var ya=a.items.some(function(i){return i.codigo===s.codigo;});return '<div class="sugg-item" data-add="'+esc(s.codigo)+'"><strong>'+esc(s.nombre)+'</strong><small>'+esc(s.codigo+" • "+[s.distrito,s.departamento].filter(Boolean).join(", "))+(ya?" • ✓ ya añadido":"")+'</small></div>';}).join("")||'<div class="sugg-item">Sin resultados</div>';
+  box.style.display="block";
+});
+asgBox.addEventListener("click",function(e){
+  var el=e.target.closest("[data-add]");if(!el||(p2Locked&&!adminActive))return;
+  var id=el.closest(".add-box").querySelector(".add-inp").getAttribute("data-asg"),code=el.getAttribute("data-add");
+  var a=assignments.find(function(x){return x.id===id;});if(!a)return;
+  if(a.items.some(function(i){return i.codigo===code;})){showToast("Ya está en la lista");return;}
+  a.items.push({codigo:code,fecha:"",estado:"normal"});activeDayByAsg[a.id]="ALL";saveAll();renderAssignments();showToast("Sitio añadido");
+});
+document.addEventListener("click",function(e){if(!e.target.closest(".add-box"))document.querySelectorAll(".add-sugg").forEach(function(b){b.style.display="none";});});
 
 // Init
 updateAdminInfo();
